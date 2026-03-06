@@ -34,6 +34,10 @@
 #include <linux/mutex.h>
 #include <linux/mm.h>
 
+#ifdef CONFIG_E404_ATTRIBUTES
+#include <linux/e404_attributes.h>
+#endif
+
 #ifdef CONFIG_SWAP
 
 static DEFINE_PER_CPU(struct swap_slots_cache, swp_slots);
@@ -329,7 +333,12 @@ swp_entry_t get_swap_page(struct page *page)
 	 */
 	cache = raw_cpu_ptr(&swp_slots);
 
-	if (check_cache_active()) {
+#ifdef CONFIG_OPLUS_NANDSWAP
+	if (likely(check_cache_active() && cache->slots &&
+           (e404_data.rom_type != 3 || !current_is_nswapoutd()))) {
+#else
+	if (likely(check_cache_active() && cache->slots)) {
+#endif
 		mutex_lock(&cache->alloc_lock);
 		if (cache->slots) {
 repeat:
