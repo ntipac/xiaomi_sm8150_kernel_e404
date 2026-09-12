@@ -249,13 +249,6 @@ static int __init oplus_ipv6_rto_init(void)
 {
 	int ret = 0;
 
-#ifdef CONFIG_E404_ATTRIBUTES
-	if (e404_data.rom_type != 3) {
-		pr_alert("E404: Skipping oplus ipv6_rto init\n");
-		return 0;
-	}
-#endif
-
 	//Disable this feature default.
 	oplus_ipv6_rto_enable = IPV6_RTO_DISABLED;
 	ret = oplus_ipv6_rto_netlink_init();

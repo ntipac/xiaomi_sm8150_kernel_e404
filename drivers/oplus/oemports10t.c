@@ -21,13 +21,6 @@ static int __init oemports10t_init(void) {
 	static struct proc_dir_entry *link_t;
 	int ret = 0;
 
-#ifdef CONFIG_E404_ATTRIBUTES
-	if (e404_data.rom_type != 3) {
-		pr_alert("E404: Skipping oplus link init\n");
-		return 0;
-	}
-#endif
-
 	pr_alert("E404: Init oplus link\n");
 	
 	link_dir = proc_mkdir(linkdir, NULL);
