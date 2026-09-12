@@ -51,6 +51,9 @@
 #include "ufs-debugfs.h"
 #include "ufs-qcom.h"
 
+char ufs_storage_model[MAX_MODEL_LEN + 1] = "unknown";
+EXPORT_SYMBOL(ufs_storage_model);
+
 #ifdef CONFIG_DEBUG_FS
 
 static int ufshcd_tag_req_type(struct request *rq)
@@ -8372,6 +8375,9 @@ static int ufs_get_device_desc(struct ufs_hba *hba,
 
 	/* Null terminate the model string */
 	dev_desc->model[MAX_MODEL_LEN] = '\0';
+
+	strlcpy(ufs_storage_model, dev_desc->model,
+		sizeof(ufs_storage_model));
 
 	dev_desc->wspecversion = desc_buf[DEVICE_DESC_PARAM_SPEC_VER] << 8 |
 				  desc_buf[DEVICE_DESC_PARAM_SPEC_VER + 1];
