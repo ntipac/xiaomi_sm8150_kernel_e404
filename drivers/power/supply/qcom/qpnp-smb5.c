@@ -2038,6 +2038,7 @@ static enum power_supply_property smb5_batt_props[] = {
 	POWER_SUPPLY_PROP_CAPACITY_LEVEL,
 	POWER_SUPPLY_PROP_TIME_TO_FULL_NOW,
 	POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE,
+	POWER_SUPPLY_PROP_SMOOTH_SWITCH,
 	POWER_SUPPLY_PROP_BATTERY_CHARGING_ENABLED,
 	POWER_SUPPLY_PROP_DC_THERMAL_LEVELS,
 };
@@ -2200,6 +2201,9 @@ static int smb5_batt_get_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE:
 		val->intval = chg->fcc_stepper_enable;
 		break;
+	case POWER_SUPPLY_PROP_SMOOTH_SWITCH:
+		val->intval = chg->smooth_switch;
+		break;
 	case POWER_SUPPLY_PROP_LIQUID_DETECTION:
 		if (chg->support_liquid == true)
 			rc = smblib_get_prop_liquid_status(chg, val);
@@ -2347,6 +2351,9 @@ static int smb5_batt_set_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE:
 		chg->fcc_stepper_enable = val->intval;
 		break;
+	case POWER_SUPPLY_PROP_SMOOTH_SWITCH:
+		chg->smooth_switch = !!val->intval;
+		break;
 	case POWER_SUPPLY_PROP_BATTERY_CHARGING_ENABLED:
 		if (chg->use_bq_pump) {
 			if (val->intval == 0)
@@ -2409,6 +2416,7 @@ static int smb5_batt_prop_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_BATTERY_CHARGING_ENABLED:
 	case POWER_SUPPLY_PROP_BATTERY_CHARGING_LIMITED:
 	case POWER_SUPPLY_PROP_SLOWLY_CHARGING:
+	case POWER_SUPPLY_PROP_SMOOTH_SWITCH:
 		return 1;
 	default:
 		break;

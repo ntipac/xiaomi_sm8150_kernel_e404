@@ -452,6 +452,7 @@ enum power_supply_property {
 	POWER_SUPPLY_PROP_RESET_DIV_2_MODE,
 	POWER_SUPPLY_PROP_RX_OP_BLE,
 	POWER_SUPPLY_PROP_OP_BLE,
+	POWER_SUPPLY_PROP_SMOOTH_SWITCH,
 	/* Local extensions of type int64_t */
 	POWER_SUPPLY_PROP_CHARGE_COUNTER_EXT,
 	/* Properties of type `const char *' */

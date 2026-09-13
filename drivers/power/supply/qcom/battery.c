@@ -97,6 +97,9 @@ struct pl_data {
 	int			step_fcc;
 	int			override_main_fcc_ua;
 	int			total_fcc_ua;
+	bool			night_charging_enabled;
+	bool			night_charging_suspended;
+	struct delayed_work	night_chg_work;
 	u32			wa_flags;
 	struct class		qcom_batt_class;
 	struct wakeup_source	*pl_ws;
@@ -143,6 +146,10 @@ enum {
 	RESTRICT_CHG_ENABLE,
 	RESTRICT_CHG_CURRENT,
 	FCC_STEPPING_IN_PROGRESS,
+	NIGHT_CHARGE,
+	PD_VERIFED,
+	QUICK_CHARGE,
+	APDO_MAX,
 };
 
 enum {
@@ -600,6 +607,219 @@ static ssize_t fcc_stepping_in_progress_show(struct class *c,
 }
 static CLASS_ATTR_RO(fcc_stepping_in_progress);
 
+/********************
+ * NIGHT CHARGING   *
+ ********************/
+#define NIGHT_CHARGE_SOC_HIGH	80
+#define NIGHT_CHARGE_SOC_LOW	75
+#define NIGHT_CHARGE_POLL_MS	30000
+
+static void set_night_charge_suspend(struct pl_data *chip, bool suspend)
+{
+	union power_supply_propval pval = {0};
+
+	if (!chip->batt_psy)
+		chip->batt_psy = power_supply_get_by_name("battery");
+	if (!chip->batt_psy) {
+		pr_err("battery psy not available\n");
+		return;
+	}
+
+	pval.intval = suspend ? 1 : 0;
+	if (power_supply_set_property(chip->batt_psy,
+				POWER_SUPPLY_PROP_INPUT_SUSPEND, &pval)) {
+		pr_err("Couldn't %s input for night charging\n",
+				suspend ? "suspend" : "resume");
+		return;
+	}
+	chip->night_charging_suspended = suspend;
+	pr_info("night charging: input %s\n",
+			suspend ? "suspended" : "resumed");
+}
+
+static void night_chg_work(struct work_struct *work)
+{
+	struct pl_data *chip = container_of(work, struct pl_data,
+			night_chg_work.work);
+	union power_supply_propval pval = {0};
+	int cap = -EINVAL, status = POWER_SUPPLY_STATUS_UNKNOWN, rc;
+	bool plugged, should_suspend;
+
+	if (!chip->batt_psy)
+		chip->batt_psy = power_supply_get_by_name("battery");
+	if (chip->batt_psy) {
+		rc = power_supply_get_property(chip->batt_psy,
+					POWER_SUPPLY_PROP_CAPACITY, &pval);
+		if (!rc)
+			cap = pval.intval;
+		rc = power_supply_get_property(chip->batt_psy,
+					POWER_SUPPLY_PROP_STATUS, &pval);
+		if (!rc)
+			status = pval.intval;
+	}
+
+	plugged = (status == POWER_SUPPLY_STATUS_CHARGING ||
+			status == POWER_SUPPLY_STATUS_FULL);
+
+	should_suspend = false;
+	if (chip->night_charging_enabled && plugged && cap >= 0) {
+		if (cap >= NIGHT_CHARGE_SOC_HIGH)
+			should_suspend = true;
+		else if (cap <= NIGHT_CHARGE_SOC_LOW)
+			should_suspend = false;
+		else
+			should_suspend = chip->night_charging_suspended;
+	}
+
+	if (should_suspend != chip->night_charging_suspended)
+		set_night_charge_suspend(chip, should_suspend);
+
+	if (chip->night_charging_enabled)
+		schedule_delayed_work(&chip->night_chg_work,
+				msecs_to_jiffies(NIGHT_CHARGE_POLL_MS));
+}
+
+static ssize_t night_charging_show(struct class *c,
+				struct class_attribute *attr, char *ubuf)
+{
+	struct pl_data *chip = container_of(c, struct pl_data,
+			qcom_batt_class);
+
+	return snprintf(ubuf, PAGE_SIZE, "%d\n",
+			chip->night_charging_enabled);
+}
+
+static ssize_t night_charging_store(struct class *c,
+				struct class_attribute *attr,
+				const char *ubuf, size_t count)
+{
+	struct pl_data *chip = container_of(c, struct pl_data,
+			qcom_batt_class);
+	bool val;
+
+	if (kstrtobool(ubuf, &val))
+		return -EINVAL;
+
+	if (chip->night_charging_enabled == val)
+		return count;
+
+	chip->night_charging_enabled = val;
+	pr_info("night charging %s\n", val ? "enabled" : "disabled");
+
+	/*
+	 * Run immediately: apply/release input suspend now and keep polling
+	 * (with hysteresis around 80%) while the feature stays enabled.
+	 */
+	schedule_delayed_work(&chip->night_chg_work, 0);
+
+	return count;
+}
+static CLASS_ATTR_RW(night_charging);
+
+/*******************
+ * PD AUTHENTICATED *
+ *******************/
+/*
+ * Report PD as verified whenever a PD adapter is active, bypassing the
+ * smb5 PD verifier. Safety: only applies while PD negotiation is live.
+ */
+static ssize_t pd_verifed_show(struct class *c, struct class_attribute *attr,
+			char *ubuf)
+{
+	struct pl_data *chip = container_of(c, struct pl_data,
+			qcom_batt_class);
+	union power_supply_propval pval = {0};
+	int rc;
+
+	if (!chip->usb_psy)
+		chip->usb_psy = power_supply_get_by_name("usb");
+	if (!chip->usb_psy)
+		return snprintf(ubuf, PAGE_SIZE, "%d\n", 0);
+
+	rc = power_supply_get_property(chip->usb_psy,
+				POWER_SUPPLY_PROP_PD_ACTIVE, &pval);
+	if (rc < 0)
+		return snprintf(ubuf, PAGE_SIZE, "%d\n", 0);
+
+	return snprintf(ubuf, PAGE_SIZE, "%d\n", pval.intval ? 1 : 0);
+}
+static CLASS_ATTR_RO(pd_verifed);
+
+/********************
+ * QUICK CHARGE TYPE *
+ ********************/
+/*
+ * Mirror of smb5's smblib_get_quick_charge_type() (usb psy):
+ * 0 = NORMAL, 1 = FAST, 2 = FLASH, 3 = TURBO (PD_PPS verified).
+ */
+static ssize_t quick_charge_type_show(struct class *c,
+				struct class_attribute *attr, char *ubuf)
+{
+	struct pl_data *chip = container_of(c, struct pl_data,
+			qcom_batt_class);
+	union power_supply_propval pval = {0};
+
+	if (!chip->usb_psy)
+		chip->usb_psy = power_supply_get_by_name("usb");
+	if (!chip->usb_psy || power_supply_get_property(chip->usb_psy,
+				POWER_SUPPLY_PROP_QUICK_CHARGE_TYPE, &pval))
+		return snprintf(ubuf, PAGE_SIZE, "%u\n", 0);
+
+	return snprintf(ubuf, PAGE_SIZE, "%u\n", pval.intval);
+}
+static CLASS_ATTR_RO(quick_charge_type);
+
+/**************
+ * APDO MAX   *
+ **************/
+/*
+ * R/W mirror of the usb psy APDO_MAX property (smb5 chg->apdo_max): the
+ * limit in uA an active PPS adapter may deliver. Write goes straight to
+ * smb5's POWER_SUPPLY_PROP_APDO_MAX set handler.
+ */
+static ssize_t apdo_max_show(struct class *c, struct class_attribute *attr,
+			char *ubuf)
+{
+	struct pl_data *chip = container_of(c, struct pl_data,
+			qcom_batt_class);
+	union power_supply_propval pval = {0};
+
+	if (!chip->usb_psy)
+		chip->usb_psy = power_supply_get_by_name("usb");
+	if (!chip->usb_psy || power_supply_get_property(chip->usb_psy,
+				POWER_SUPPLY_PROP_APDO_MAX, &pval))
+		return snprintf(ubuf, PAGE_SIZE, "%u\n", 0);
+
+	return snprintf(ubuf, PAGE_SIZE, "%u\n", pval.intval);
+}
+
+static ssize_t apdo_max_store(struct class *c, struct class_attribute *attr,
+			const char *ubuf, size_t count)
+{
+	struct pl_data *chip = container_of(c, struct pl_data,
+			qcom_batt_class);
+	union power_supply_propval pval = {0};
+	unsigned long val;
+	int rc;
+
+	if (kstrtoul(ubuf, 10, &val))
+		return -EINVAL;
+
+	if (!chip->usb_psy)
+		chip->usb_psy = power_supply_get_by_name("usb");
+	if (!chip->usb_psy)
+		return -ENODEV;
+
+	pval.intval = val;
+	rc = power_supply_set_property(chip->usb_psy,
+				POWER_SUPPLY_PROP_APDO_MAX, &pval);
+	if (rc < 0)
+		return rc;
+
+	return count;
+}
+static CLASS_ATTR_RW(apdo_max);
+
 static struct attribute *batt_class_attrs[] = {
 	[VER]			= &class_attr_version.attr,
 	[SLAVE_PCT]		= &class_attr_slave_pct.attr,
@@ -607,6 +827,10 @@ static struct attribute *batt_class_attrs[] = {
 	[RESTRICT_CHG_CURRENT]	= &class_attr_restrict_cur.attr,
 	[FCC_STEPPING_IN_PROGRESS]
 				= &class_attr_fcc_stepping_in_progress.attr,
+	[NIGHT_CHARGE]		= &class_attr_night_charging.attr,
+	[PD_VERIFED]		= &class_attr_pd_verifed.attr,
+	[QUICK_CHARGE]		= &class_attr_quick_charge_type.attr,
+	[APDO_MAX]		= &class_attr_apdo_max.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(batt_class);
@@ -2073,6 +2297,7 @@ int qcom_batt_init(struct charger_param *chg_param)
 	INIT_WORK(&chip->pl_taper_work, pl_taper_work);
 	INIT_WORK(&chip->pl_disable_forever_work, pl_disable_forever_work);
 	INIT_DELAYED_WORK(&chip->fcc_stepper_work, fcc_stepper_work);
+	INIT_DELAYED_WORK(&chip->night_chg_work, night_chg_work);
 
 	rc = pl_register_notifier(chip);
 	if (rc < 0) {
@@ -2130,6 +2355,7 @@ void qcom_batt_deinit(void)
 	cancel_work_sync(&chip->pl_taper_work);
 	cancel_work_sync(&chip->pl_disable_forever_work);
 	cancel_delayed_work_sync(&chip->fcc_stepper_work);
+	cancel_delayed_work_sync(&chip->night_chg_work);
 
 	power_supply_unreg_notifier(&chip->nb);
 	destroy_votable(chip->pl_enable_votable_indirect);

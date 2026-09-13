@@ -804,6 +804,7 @@ struct smb_charger {
 	enum lpd_reason		lpd_reason;
 	bool			lpd_status;
 	bool			fcc_stepper_enable;
+	bool			smooth_switch;
 	int			die_temp;
 	int			smb_temp;
 	int			skin_temp;

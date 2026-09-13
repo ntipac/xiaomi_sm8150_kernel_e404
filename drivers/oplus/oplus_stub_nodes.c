@@ -46,6 +46,12 @@ static bool usb_attr_added = false;
 #define PROTOCOL_PD		4
 #define PROTOCOL_PD_PPS		5
 
+#define PLC_STATUS_NOT_SUPPORT	0
+#define PLC_STATUS_NOT_ALLOW	1
+#define PLC_STATUS_DISABLE	2
+#define PLC_STATUS_ENABLE	3
+#define PLC_STATUS_WAIT		4
+
 static void set_proc_owner(struct proc_dir_entry *entry) {
     if (entry) proc_set_user(entry, make_kuid(&init_user_ns, 0), make_kgid(&init_user_ns, 1000));
 }
@@ -601,7 +607,7 @@ static ssize_t cpa_power_show(struct device *dev, struct device_attribute *attr,
 static DEVICE_ATTR_RO(cpa_power);
 
 static ssize_t plc_show(struct device *dev, struct device_attribute *attr, char *buf) {
-	return scnprintf(buf, PAGE_SIZE, "0\n");
+	return scnprintf(buf, PAGE_SIZE, "status=%d\n", PLC_STATUS_NOT_SUPPORT);
 }
 static DEVICE_ATTR_RO(plc);
 

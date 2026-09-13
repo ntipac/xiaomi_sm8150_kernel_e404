@@ -20,7 +20,7 @@
 #include <linux/wakeup_reason.h>
 #include <linux/alarmtimer.h>
 #include <linux/suspend.h>
-#include <drm/drm_notifier_mi.h>
+#include <linux/msm_drm_notify.h>
 
 #ifdef CONFIG_E404_ATTRIBUTES
 #include <linux/e404_attributes.h>

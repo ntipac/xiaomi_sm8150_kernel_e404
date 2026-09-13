@@ -1009,6 +1009,37 @@ static void remove_cpu_dev_symlink(struct cpufreq_policy *policy,
 	sysfs_remove_link(&dev->kobj, "cpufreq");
 }
 
+static void add_policy_mirror_symlinks(struct cpufreq_policy *policy)
+{
+	unsigned int cpu;
+	char name[16];
+
+	for_each_cpu(cpu, policy->related_cpus) {
+		if (cpu == policy->cpu)
+			continue;
+
+		snprintf(name, sizeof(name), "policy%u", cpu);
+		if (sysfs_create_link(cpufreq_global_kobject, &policy->kobj,
+					name))
+			pr_err("cpufreq: failed to create %s mirror symlink\n",
+				name);
+	}
+}
+
+static void remove_policy_mirror_symlinks(struct cpufreq_policy *policy)
+{
+	unsigned int cpu;
+	char name[16];
+
+	for_each_cpu(cpu, policy->related_cpus) {
+		if (cpu == policy->cpu)
+			continue;
+
+		snprintf(name, sizeof(name), "policy%u", cpu);
+		sysfs_remove_link(cpufreq_global_kobject, name);
+	}
+}
+
 static int cpufreq_add_dev_interface(struct cpufreq_policy *policy)
 {
 	struct freq_attr **drv_attr;
@@ -1204,6 +1235,8 @@ static void cpufreq_policy_free(struct cpufreq_policy *policy)
 		per_cpu(cpufreq_cpu_data, cpu) = NULL;
 	write_unlock_irqrestore(&cpufreq_driver_lock, flags);
 
+	remove_policy_mirror_symlinks(policy);
+
 	cpufreq_policy_put_kobj(policy);
 	free_cpumask_var(policy->real_cpus);
 	free_cpumask_var(policy->related_cpus);
@@ -1292,6 +1325,8 @@ static int cpufreq_online(unsigned int cpu)
 			per_cpu(cpufreq_cpu_data, j) = policy;
 			add_cpu_dev_symlink(policy, j);
 		}
+
+		add_policy_mirror_symlinks(policy);
 	} else {
 		policy->min = policy->user_policy.min;
 		policy->max = policy->user_policy.max;
@@ -1386,6 +1421,7 @@ static int cpufreq_online(unsigned int cpu)
 out_destroy_policy:
 	for_each_cpu(j, policy->real_cpus)
 		remove_cpu_dev_symlink(policy, get_cpu_device(j));
+	remove_policy_mirror_symlinks(policy);
 
 out_offline_policy:
 	if (cpufreq_driver->offline)

@@ -73,6 +73,35 @@ static DECLARE_WAIT_QUEUE_HEAD(wakeup_count_wait_queue);
 
 DEFINE_STATIC_SRCU(wakeup_srcu);
 
+void get_ws_listhead(struct list_head **ws)
+{
+	if (ws)
+		*ws = &wakeup_sources;
+}
+EXPORT_SYMBOL_GPL(get_ws_listhead);
+
+void wakeup_srcu_read_lock(int *srcuidx)
+{
+	*srcuidx = srcu_read_lock(&wakeup_srcu);
+}
+EXPORT_SYMBOL_GPL(wakeup_srcu_read_lock);
+
+void wakeup_srcu_read_unlock(int srcuidx)
+{
+	srcu_read_unlock(&wakeup_srcu, srcuidx);
+}
+EXPORT_SYMBOL_GPL(wakeup_srcu_read_unlock);
+
+bool ws_all_release(void)
+{
+	unsigned int cnt, inpr;
+
+	pr_debug("Enter: %s\n", __func__);
+	split_counters(&cnt, &inpr);
+	return (!inpr) ? true : false;
+}
+EXPORT_SYMBOL_GPL(ws_all_release);
+
 static struct wakeup_source deleted_ws = {
 	.name = "deleted",
 	.lock =  __SPIN_LOCK_UNLOCKED(deleted_ws.lock),
