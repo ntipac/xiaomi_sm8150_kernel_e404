@@ -52,6 +52,12 @@ static int proc_do_uts_string(struct ctl_table *table, int write,
 	down_read(&uts_sem);
 	memcpy(tmp_data, get_uts(table), sizeof(tmp_data));
 	up_read(&uts_sem);
+	if (!write && table->data == init_uts_ns.name.release) {
+		const char *rel = e404_spoof_release();
+
+		if (rel)
+			strlcpy(tmp_data, rel, sizeof(tmp_data));
+	}
 	r = proc_dostring(&uts_table, write, buffer, lenp, ppos);
 
 	if (write) {

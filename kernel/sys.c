@@ -1189,31 +1189,41 @@ static int override_release(char __user *release, size_t len)
 	return ret;
 }
 
+/* release string shown to the current task, or NULL for the real one.
+ * Shared by uname(), /proc/version and kernel.osrelease so they agree. */
+const char *e404_spoof_release(void)
+{
+#ifdef CONFIG_ANDROID_16_BPF
+	uid_t cur_uid = current_uid().val;
+
+	if (cur_uid == 0 &&
+		(!strncmp(current->comm, "bpfloader", 9) ||
+		!strncmp(current->comm, "netbpfload", 10) ||
+		!strncmp(current->comm, "uprobestatsbpfload", 18) ||
+		!strncmp(current->comm, "uprobestats", 11) ||
+		!strncmp(current->comm, "netd", 4)))
+		return "5.10.356";
+	if (cur_uid >= 1000 || !strcmp(current->comm, "main"))
+		return "5.10.404R";
+#else
+	if (unlikely(ktime_get_boottime_seconds() < 90 && !strcmp(current->comm, "system_server")))
+		return "4.14.190";
+#endif
+	return NULL;
+}
+
 SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 {
 	struct new_utsname tmp;
 
 	down_read(&uts_sem);
 	memcpy(&tmp, utsname(), sizeof(tmp));
-#ifdef CONFIG_ANDROID_16_BPF
-	uid_t cur_uid = current_uid().val;
-	if (cur_uid == 0 &&
-		(!strncmp(current->comm, "bpfloader", 9) ||
-		!strncmp(current->comm, "netbpfload", 10) ||
-		!strncmp(current->comm, "uprobestatsbpfload", 18) ||
-		!strncmp(current->comm, "uprobestats", 11) ||
-		!strncmp(current->comm, "netd", 4))) {
-		strcpy(tmp.release, "5.10.356");
-		pr_info("fake uname: %s/%d release=%s\n",
-			 current->comm, current->pid, tmp.release);
-	} else if (cur_uid >= 1000 ||
-		!strcmp(current->comm, "main")) {
-        strlcpy(tmp.release, "5.10.404R", sizeof(tmp.release));
-    }
-#else
-	if (unlikely(ktime_get_boottime_seconds() < 90 && !strcmp(current->comm, "system_server")))
-		strcpy(tmp.release, "4.14.190");
-#endif
+	{
+		const char *rel = e404_spoof_release();
+
+		if (rel)
+			strlcpy(tmp.release, rel, sizeof(tmp.release));
+	}
 	up_read(&uts_sem);
 	if (copy_to_user(name, &tmp, sizeof(tmp)))
 		return -EFAULT;

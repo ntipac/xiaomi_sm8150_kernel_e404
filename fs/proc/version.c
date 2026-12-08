@@ -8,9 +8,11 @@
 
 static int version_proc_show(struct seq_file *m, void *v)
 {
+	const char *rel = e404_spoof_release();
+
 	seq_printf(m, linux_proc_banner,
 		utsname()->sysname,
-		utsname()->release,
+		rel ? rel : utsname()->release,
 		utsname()->version);
 	return 0;
 }
