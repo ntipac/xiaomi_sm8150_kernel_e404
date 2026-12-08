@@ -211,6 +211,15 @@ config CPU_BOOST
 
 	  If in doubt, say N.
 
+config CPU_FREQ_GOV_SCHEDHORIZON
+	bool "'schedhorizon' cpufreq policy governor (schedutil-based, game_mode)"
+	depends on CPU_FREQ && SMP
+	select CPU_FREQ_GOV_ATTR_SET
+	select IRQ_WORK
+	help
+	  schedutil-derived governor with a game_mode tunable
+	  (policy*/schedhorizon/game_mode).
+
 config CPU_FREQ_GOV_SCHEDUTIL
 	bool "'schedutil' cpufreq policy governor"
 	depends on CPU_FREQ && SMP
