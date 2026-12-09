@@ -683,8 +683,19 @@ static void try_add_usb_attr(void) {
 	if (usb_attr_added) return;
 	usb_psy = power_supply_get_by_name("usb");
 	if (!usb_psy) return;
-	if (!device_create_file(&usb_psy->dev, &dev_attr_quick_charge_type))
-		usb_attr_added = true;
+	/* smb5 already exports quick_charge_type on the usb psy; don't
+	 * try to add a duplicate (sysfs WARNs on every psy change). */
+	{
+		struct kernfs_node *kn = sysfs_get_dirent(usb_psy->dev.kobj.sd,
+							  "quick_charge_type");
+		if (kn) {
+			sysfs_put(kn);
+			usb_attr_added = true;
+		} else if (!device_create_file(&usb_psy->dev,
+					       &dev_attr_quick_charge_type)) {
+			usb_attr_added = true;
+		}
+	}
 	power_supply_put(usb_psy);
 }
 
