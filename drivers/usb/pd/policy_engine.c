@@ -370,6 +370,10 @@ module_param(check_vsafe0v, bool, 0600);
 static int min_sink_current = 900;
 module_param(min_sink_current, int, 0600);
 
+/* Ask non-PPS adapters for 9V instead of sitting on vSafe5V */
+static bool pd_fixed_9v = true;
+module_param(pd_fixed_9v, bool, 0644);
+
 static const u32 default_src_caps[] = { 0x36019096 };	/* VSafe5V @ 1.5A */
 static const u32 default_snk_caps[] = { 0x2601912C };	/* VSafe5V @ 3A */
 
@@ -1124,6 +1128,21 @@ static int pd_eval_src_caps(struct usbpd *pd)
 		start_usb_peripheral(pd);
 
 	/* Select the first PDO (vSafe5V) immediately. */
+	if (!pps_found && pd_fixed_9v) {
+		for (i = 1; i < PD_MAX_DATA_OBJ; i++) {
+			u32 pdo = pd->received_pdos[i];
+
+			if (pdo && PD_SRC_PDO_TYPE(pdo) == PD_SRC_PDO_TYPE_FIXED &&
+			    PD_SRC_PDO_FIXED_VOLTAGE(pdo) * 50 == 9000 &&
+			    PD_SRC_PDO_FIXED_MAX_CURR(pdo) * 10 >= 1500) {
+				usbpd_info(&pd->dev, "non-PPS adapter, requesting 9V fixed PDO %d\n",
+					   i + 1);
+				if (!pd_select_pdo(pd, i + 1, 0, 0))
+					return 0;
+				break;
+			}
+		}
+	}
 	pd_select_pdo(pd, 1, 0, 0);
 
 	return 0;
