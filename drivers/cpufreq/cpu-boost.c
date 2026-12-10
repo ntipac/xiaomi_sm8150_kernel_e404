@@ -12,21 +12,43 @@
 #include <linux/ktime.h>
 #include <linux/slab.h>
 #include <linux/input.h>
-#include <drm/drm_refresh_rate.h>
+#include <linux/module.h>
 
 struct cpu_sync {
 	int cpu;
 	unsigned int input_boost_min;
 };
 
-static unsigned int input_boost_ms = 10;
+/*
+ * Gaming-oriented tunables, adjustable at runtime via
+ * /sys/module/cpu_boost/parameters/
+ */
+/* off by default; Sword Lab gaming mode turns it on */
+static bool input_boost_enabled;
+static unsigned int input_boost_ms = 120;
+static unsigned int min_input_interval_ms = 40;
+#ifdef CONFIG_E404_MTBOOST
+static unsigned int mt_extra_ms = 300;	/* extra boost time while >=2 fingers */
+#else
+static unsigned int mt_extra_ms;
+#endif
+static atomic_t mt_fingers = ATOMIC_INIT(0);
+module_param(mt_extra_ms, uint, 0644);
+static unsigned int boost_freq_silver = 1401600;	/* cpu0-3 */
+static unsigned int boost_freq_gold = 1804800;		/* cpu4-6 */
+static unsigned int boost_freq_prime = 0;		/* cpu7, 0 = off */
+module_param(input_boost_enabled, bool, 0644);
+module_param(input_boost_ms, uint, 0644);
+module_param(min_input_interval_ms, uint, 0644);
+module_param(boost_freq_silver, uint, 0644);
+module_param(boost_freq_gold, uint, 0644);
+module_param(boost_freq_prime, uint, 0644);
 
 static DEFINE_PER_CPU(struct cpu_sync, sync_info);
 static struct workqueue_struct *cpu_boost_wq;
 static struct work_struct input_boost_work;
 static struct delayed_work input_boost_rem;
 static u64 last_input_time;
-#define MIN_INPUT_INTERVAL (150 * USEC_PER_MSEC)
 
 /*
  * The CPUFREQ_ADJUST notifier is used to override the current policy min to
@@ -93,35 +115,41 @@ static void do_input_boost_rem(struct work_struct *work)
 
 static void do_input_boost(struct work_struct *work)
 {
-	unsigned int fps = dsi_panel_get_refresh_rate();
 	unsigned int i;
 	struct cpu_sync *i_sync_info;
 
-	if (fps <= 60)
+	if (!input_boost_enabled)
 		return;
 
 	cancel_delayed_work_sync(&input_boost_rem);
 
-	/*
-	 * Set input_boost_min per-CPU based on current refresh rate.
-	 */
-	pr_debug("Setting input boost min for all CPUs (fps=%u)\n", fps);
 	for_each_possible_cpu(i) {
 		i_sync_info = &per_cpu(sync_info, i);
-		if (fps <= 90) {
-			i_sync_info->input_boost_min = (i <= 3) ? 1401600 :
-						       (i <= 6) ? 748800 : 0;
-		} else {
-			i_sync_info->input_boost_min = (i <= 3) ? 1708800 :
-						       (i <= 6) ? 940800 : 0;
-		}
+		i_sync_info->input_boost_min = (i <= 3) ? boost_freq_silver :
+					       (i <= 6) ? boost_freq_gold :
+					       boost_freq_prime;
 	}
 
 	update_policy_online();
 
 	queue_delayed_work(cpu_boost_wq, &input_boost_rem,
-			   msecs_to_jiffies(input_boost_ms));
+			   msecs_to_jiffies(input_boost_ms +
+				(atomic_read(&mt_fingers) >= 2 ? mt_extra_ms : 0)));
 }
+
+/* called by the touch driver with the current finger count */
+void cpuboost_set_fingers(int n)
+{
+	int old = atomic_xchg(&mt_fingers, n);
+
+	/* 2nd finger just landed: boost right away, ignore rate limit */
+	if (mt_extra_ms && n >= 2 && old < 2 && !work_pending(&input_boost_work) &&
+	    cpu_boost_wq) {
+		queue_work(cpu_boost_wq, &input_boost_work);
+		last_input_time = ktime_to_us(ktime_get());
+	}
+}
+EXPORT_SYMBOL(cpuboost_set_fingers);
 
 static void cpuboost_input_event(struct input_handle *handle,
 		unsigned int type, unsigned int code, int value)
@@ -129,7 +157,7 @@ static void cpuboost_input_event(struct input_handle *handle,
 	u64 now;
 
 	now = ktime_to_us(ktime_get());
-	if (now - last_input_time < MIN_INPUT_INTERVAL)
+	if (now - last_input_time < min_input_interval_ms * USEC_PER_MSEC)
 		return;
 
 	if (work_pending(&input_boost_work))
@@ -212,11 +240,6 @@ static struct input_handler cpuboost_input_handler = {
 
 void kgsl_cmdbatch_retired_hook(void)
 {
-	unsigned int fps = dsi_panel_get_refresh_rate();
-
-	if (fps <= 60)
-		return;
-
 	if (work_pending(&input_boost_work))
 		return;
 

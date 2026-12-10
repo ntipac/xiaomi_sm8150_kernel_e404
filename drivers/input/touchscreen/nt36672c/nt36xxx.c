@@ -119,6 +119,9 @@ static void nvt_ts_late_resume(struct early_suspend *h);
 #endif
 static int32_t nvt_ts_suspend(struct device *dev);
 static int32_t nvt_ts_resume(struct device *dev);
+#ifdef CONFIG_E404_MTBOOST
+extern void cpuboost_set_fingers(int n);
+#endif
 extern void dsi_panel_doubleclick_enable(bool on);
 
 static inline int dsi_panel_lockdown_info_read(unsigned char *p) { return -ENODEV; }
@@ -231,23 +234,41 @@ module_param(lyb_override, int, 0644);
 int lyb_angle_callback = 3;
 module_param(lyb_angle_callback, int, 0644);
 
+void lyb_apply_changes(void);
+static void lyb_reapply_fn(struct work_struct *w)
+{
+	lyb_apply_changes();
+}
+static DECLARE_DELAYED_WORK(lyb_reapply_work, lyb_reapply_fn);
+/* writing a lyb_touch_* param re-applies the touch profile at runtime */
+static int lyb_param_set(const char *val, const struct kernel_param *kp)
+{
+	int ret = param_set_int(val, kp);
+	if (!ret)
+		schedule_delayed_work(&lyb_reapply_work, msecs_to_jiffies(50));
+	return ret;
+}
+static const struct kernel_param_ops lyb_reapply_ops = {
+	.set = lyb_param_set,
+	.get = param_get_int,
+};
 int lyb_touch_game_mode = 1;
-module_param(lyb_touch_game_mode, int, 0644);
+module_param_cb(lyb_touch_game_mode, &lyb_reapply_ops, &lyb_touch_game_mode, 0644);
 
 int lyb_touch_active_mode = 1;
-module_param(lyb_touch_active_mode, int, 0644);
+module_param_cb(lyb_touch_active_mode, &lyb_reapply_ops, &lyb_touch_active_mode, 0644);
 
 int lyb_touch_up_thresh = 1;
-module_param(lyb_touch_up_thresh, int, 0644);
+module_param_cb(lyb_touch_up_thresh, &lyb_reapply_ops, &lyb_touch_up_thresh, 0644);
 
 int lyb_touch_tolerance = 0;
-module_param(lyb_touch_tolerance, int, 0644);
+module_param_cb(lyb_touch_tolerance, &lyb_reapply_ops, &lyb_touch_tolerance, 0644);
 
 int lyb_touch_edge = 0;
-module_param(lyb_touch_edge, int, 0644);
+module_param_cb(lyb_touch_edge, &lyb_reapply_ops, &lyb_touch_edge, 0644);
 
 int lyb_touch_resist_rf = 1;
-module_param(lyb_touch_resist_rf, int, 0644);
+module_param_cb(lyb_touch_resist_rf, &lyb_reapply_ops, &lyb_touch_resist_rf, 0644);
 
 static bool lyb_applied = false;
 
@@ -1877,6 +1898,24 @@ static int nvt_set_cur_value_actual(int nvt_mode, int nvt_value, bool nocheck)
 	return 0;
 }
 
+static int nvt_set_cur_value(int nvt_mode, int nvt_value);
+#ifdef CONFIG_E404_MTBOOST
+static void nvt_mtboost_work_fn(struct work_struct *w)
+{
+	/* firmware game mode (0x7d) + active mode (0x73) */
+	nvt_set_cur_value(Touch_Game_Mode, 1);
+	nvt_set_cur_value(Touch_Active_MODE, 1);
+}
+static DECLARE_DELAYED_WORK(nvt_mtboost_work, nvt_mtboost_work_fn);
+/* deferred: never run touch I/O inside the display resume path */
+static void __maybe_unused nvt_mtboost_apply(void)
+{
+	schedule_delayed_work(&nvt_mtboost_work, msecs_to_jiffies(1500));
+}
+#else
+static inline void __maybe_unused nvt_mtboost_apply(void) { }
+#endif
+
 static int nvt_set_cur_value(int nvt_mode, int nvt_value)
 {
 	// make sure userspace didn't set anything when overriden
@@ -2403,6 +2442,10 @@ static void nvt_ts_worker(struct work_struct *work)
 		}
 	}
 
+#ifdef CONFIG_E404_MTBOOST
+	cpuboost_set_fingers(finger_cnt);
+#endif
+
 #if MT_PROTOCOL_B
 	for (i = 0; i < ts->max_touch_num; i++) {
 		if (press_id[i] != 1) {
@@ -2584,6 +2627,10 @@ static void nvt_ts_worker_pressure(struct work_struct *work)
 			finger_cnt++;
 		}
 	}
+
+#ifdef CONFIG_E404_MTBOOST
+	cpuboost_set_fingers(finger_cnt);
+#endif
 
 #if MT_PROTOCOL_B
 	for (i = 0; i < ts->max_touch_num; i++) {
@@ -2951,7 +2998,7 @@ static int32_t nvt_ts_probe(struct platform_device *pdev)
 	attrs_p->attrs = nvt_panel_attr;
 	ret = sysfs_create_group(&pdev->dev.kobj, ts->attrs);
 
-	ts->coord_workqueue = alloc_workqueue("nvt_ts_workqueue", WQ_HIGHPRI, 0);
+	ts->coord_workqueue = alloc_workqueue("nvt_ts_workqueue", WQ_HIGHPRI | WQ_UNBOUND, 1);
 	if (!ts->coord_workqueue) {
 		NVT_ERR("create nvt_ts_workqueue fail");
 		ret = -ENOMEM;

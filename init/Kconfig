@@ -44,6 +44,14 @@ config THREAD_INFO_IN_TASK
 
 menu "E404 Kernel Configuration"
 
+config E404_MTBOOST
+	bool "Multitouch boost (NT36 game mode + longer CPU boost with 2+ fingers)"
+	default n
+
+config E404_LOWMIN
+	bool "Allow low min CPU freqs (300/710/825 MHz)"
+	default n
+
 config E404_ATTRIBUTES
  	tristate "Build E404 kernel attributes"
  	default y
