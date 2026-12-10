@@ -150,8 +150,29 @@ static int get_adapter_power_mw(void) {
     return 10000;
 }
 
+/*
+ * Only PD, PPS and HVDCP sources can charge faster than 5V. A laptop port
+ * or a plain type-c source can still advertise 3A, which is 15W on paper
+ * and was enough to make ColorOS play the fast charging animation.
+ */
+static bool is_fast_source(void) {
+	switch (get_usb_type()) {
+	case POWER_SUPPLY_TYPE_USB_PD:
+	case POWER_SUPPLY_TYPE_USB_PD_DRP:
+	case POWER_SUPPLY_TYPE_USB_HVDCP:
+	case POWER_SUPPLY_TYPE_USB_HVDCP_3:
+	case POWER_SUPPLY_TYPE_USB_HVDCP_3P5:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static u8 get_quick_charge_type(void) {
 	int power_mw = get_adapter_power_mw();
+
+	if (!is_fast_source())
+		return QUICK_CHARGE_NORMAL;
 
 	if (power_mw >= 65000) return QUICK_CHARGE_SUPER;
 	if (power_mw >= 15000 || is_pps()) return QUICK_CHARGE_FAST;
@@ -305,7 +326,9 @@ static ssize_t fast_chg_type_show(struct device *dev, struct device_attribute *a
     int power_mw = get_adapter_power_mw();
     int type = 0;
 
-    if (power_mw >= 65000) {
+    if (!is_fast_source()) {
+        type = 0;
+    } else if (power_mw >= 65000) {
         type = 2;
     } else if (power_mw >= 15000 || is_pps()) {
         type = 1;
