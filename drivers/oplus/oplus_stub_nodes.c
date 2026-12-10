@@ -140,7 +140,7 @@ static int get_adapter_power_mw(void) {
         voltage_uv = 5000000;
 
     if (current_ua > 0)
-        power_w = (int)div_u64((u64)voltage_uv * current_ua, 1000000000000ULL);
+        power_w = (int)div64_u64((u64)voltage_uv * current_ua, 1000000000000ULL);
 
     if (power_w > 0) {
         if (power_w == 90) power_w = 100;
