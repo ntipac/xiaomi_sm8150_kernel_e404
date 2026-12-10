@@ -70,3 +70,5 @@ config OPLUS_STUB_NODES
 	default y
 	help
 	 Select this to enable dummy stubs for missing oplus procfs and sysfs nodes
+
+source "drivers/oplus/hans/Kconfig"

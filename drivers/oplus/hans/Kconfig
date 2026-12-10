@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config OPLUS_FEATURE_HANS
+	bool "HANS kernel and HANS native communication channel"
+	depends on E404_OPLUS && ANDROID_BINDER_IPC && CGROUPS
+	default y
+	help
+	  Key events (signal/network package/binder) report to HANS native.
