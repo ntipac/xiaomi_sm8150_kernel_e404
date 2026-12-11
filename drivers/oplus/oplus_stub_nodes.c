@@ -122,33 +122,41 @@ static int is_pps(void) {
 	return get_pd_active() && get_pd_verifed();
 }
 
+static int usb_prop(enum power_supply_property prop) {
+	struct power_supply *psy = power_supply_get_by_name("usb");
+	union power_supply_propval val = { 0 };
+	int v = 0;
+
+	if (!psy) return 0;
+	if (!power_supply_get_property(psy, prop, &val)) v = val.intval;
+	power_supply_put(psy);
+	return v;
+}
+
+/*
+ * What the charger can give this phone, in mW.
+ * PPS: the best APDO the charge pump can use (<= 11V), from the PD policy
+ * manager. Fixed PD: negotiated voltage x PD current. Others: max voltage
+ * x input current limit (a PC port is 5V x 0.5-0.9A = 2.5-4.5W).
+ */
 static int get_adapter_power_mw(void) {
-    struct power_supply *psy;
-    union power_supply_propval val = { 0 };
-    int power_w = 0;
-    int voltage_uv = 0, current_ua = 0;
+	int type = get_usb_type();
+	int uv, ua;
 
-    psy = power_supply_get_by_name("usb");
-    if (psy) {
-        if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_MAX, &val))
-            voltage_uv = val.intval;
-        if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_CURRENT_MAX, &val))
-            current_ua = val.intval;
-        power_supply_put(psy);
-    }
+	if (type == POWER_SUPPLY_TYPE_USB_PD || type == POWER_SUPPLY_TYPE_USB_PD_DRP) {
+		int apdo_w = usb_prop(POWER_SUPPLY_PROP_APDO_MAX);
 
-    if (voltage_uv == 0)
-        voltage_uv = 5000000;
-
-    if (current_ua > 0)
-        power_w = (int)div64_u64((u64)voltage_uv * current_ua, 1000000000000ULL);
-
-    if (power_w > 0) {
-        if (power_w == 90) power_w = 100;
-        return power_w * 1000;
-    }
-
-    return 10000;
+		if (apdo_w > 0)
+			return apdo_w * 1000;
+		uv = usb_prop(POWER_SUPPLY_PROP_VOLTAGE_MAX);
+		ua = usb_prop(POWER_SUPPLY_PROP_PD_CURRENT_MAX);
+	} else {
+		uv = usb_prop(POWER_SUPPLY_PROP_VOLTAGE_MAX);
+		ua = usb_prop(POWER_SUPPLY_PROP_CURRENT_MAX);
+	}
+	if (uv <= 0) uv = 5000000;
+	if (ua <= 0) return 0;
+	return (int)div64_u64((u64)uv * (u64)ua, 1000000000ULL);
 }
 
 /*
@@ -175,7 +183,7 @@ static u8 get_quick_charge_type(void) {
 	if (!is_fast_source())
 		return QUICK_CHARGE_NORMAL;
 
-	if (power_mw >= 65000) return QUICK_CHARGE_SUPER;
+	if (power_mw >= 32000) return QUICK_CHARGE_SUPER;
 	if (power_mw >= 15000 || is_pps()) return QUICK_CHARGE_FAST;
 
 	return QUICK_CHARGE_NORMAL;
@@ -329,7 +337,7 @@ static ssize_t fast_chg_type_show(struct device *dev, struct device_attribute *a
 
     if (!is_fast_source()) {
         type = 0;
-    } else if (power_mw >= 65000) {
+    } else if (power_mw >= 32000) {
         type = 2;
     } else if (power_mw >= 15000 || is_pps()) {
         type = 1;
@@ -748,9 +756,16 @@ static ssize_t chg_up_limit_store(struct device *dev, struct device_attribute *a
 	strim(tmp);
 	strlcpy(chg_up_limit_raw, tmp, sizeof(chg_up_limit_raw));
 	pr_info("oplus_charger: chg_up_limit write \"%s\"\n", tmp);
-	while ((tok = strsep(&p, " ,;:[]")) != NULL) {
-		if (!*tok || kstrtoint(tok, 10, &val)) continue;
-		if (val >= 50 && val <= 99) { limit = val; break; }
+	/* "state,level,..." e.g. "1,80,1,80,2": state 0 = off */
+	{
+		int field = 0, state = 0;
+
+		while ((tok = strsep(&p, " ,;:[]")) != NULL) {
+			if (!*tok || kstrtoint(tok, 10, &val)) continue;
+			if (field == 0) state = val;
+			else if (field == 1) { if (state && val >= 50 && val <= 99) limit = val; break; }
+			field++;
+		}
 	}
 	chg_up_limit_value = limit;
 	WRITE_ONCE(chg_limit, limit);

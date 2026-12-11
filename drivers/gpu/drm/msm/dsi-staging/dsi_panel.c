@@ -4556,6 +4556,7 @@ error:
 }
 
 void dsi_panel_doubleclick_enable(bool on) {
+	pr_info("dt2w: panel keep-touch-power=%d\n", on);
 	struct dsi_display *primary_display = get_main_display();
 	if (primary_display && primary_display->panel)
 		primary_display->panel->tddi_doubleclick_flag = on;
