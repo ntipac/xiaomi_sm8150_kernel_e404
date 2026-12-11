@@ -2401,6 +2401,10 @@ static void zram_reset_device(struct zram *zram)
 	up_write(&zram->init_lock);
 }
 
+/* RE404 forces 6 GB; 0 = use the size userspace writes to disksize. */
+static unsigned int fixed_disksize_mb = 6144;
+module_param(fixed_disksize_mb, uint, 0644);
+
 static ssize_t disksize_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t len)
 {
@@ -2410,8 +2414,15 @@ static ssize_t disksize_store(struct device *dev,
 	int err;
 	u32 prio;
 
-	disksize = PAGE_ALIGN((u64)SZ_1G * 6);
-	pr_info("Setting zRAM size to %li GB", disksize / 1073741824);
+	if (fixed_disksize_mb) {
+		disksize = (u64)fixed_disksize_mb << 20;
+	} else {
+		disksize = memparse(buf, NULL);
+		if (!disksize)
+			return -EINVAL;
+	}
+	disksize = PAGE_ALIGN(disksize);
+	pr_info("Setting zRAM size to %llu MB", disksize >> 20);
 
 	down_write(&zram->init_lock);
 	if (init_done(zram)) {

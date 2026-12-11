@@ -683,11 +683,24 @@ static ssize_t charge_technology_show(struct device *dev, struct device_attribut
 }
 static DEVICE_ATTR_RO(charge_technology);
 /* the same values under the names OplusBatteryService looks for on the battery psy */
+/* charger-V6 HAL polls these every second; empty = no battery log to report */
+static ssize_t battery_log_head_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "\n");
+}
+static DEVICE_ATTR_RO(battery_log_head);
+static ssize_t battery_log_content_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "\n");
+}
+static DEVICE_ATTR_RO(battery_log_content);
 static DEVICE_ATTR(batt_fcc, 0444, battery_fcc_show, NULL);
 static DEVICE_ATTR(batt_rm, 0444, battery_rm_show, NULL);
 static DEVICE_ATTR(batt_cc, 0444, battery_cc_show, NULL);
 
 static struct attribute *oplus_chg_battery_attrs[] = {
+	&dev_attr_battery_log_head.attr,
+	&dev_attr_battery_log_content.attr,
 	&dev_attr_fast_charge.attr,
 	&dev_attr_fast_chg_type.attr,
 	&dev_attr_ppschg_ing.attr,
