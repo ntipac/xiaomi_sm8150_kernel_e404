@@ -15,6 +15,7 @@
 #include <linux/version.h>
 #include <linux/notifier.h>
 #include <linux/wait.h>
+#include <linux/workqueue.h>
 
 static char ufs_read_mb[32] = "0\n";
 static char ufs_write_mb[32] = "0\n";
@@ -407,10 +408,60 @@ static ssize_t smart_charging_enable_store(struct device *dev, struct device_att
 }
 static DEVICE_ATTR(smart_charging_enable, 0664, smart_charging_enable_show, smart_charging_enable_store);
 
+/*
+ * Charge limit. 0 = off, otherwise charging pauses at this level and
+ * resumes CHG_LIMIT_RESUME_GAP percent below it. Event driven from the
+ * power_supply notifier, nothing polls.
+ */
+#define CHG_LIMIT_RESUME_GAP	3
+static int chg_limit;
+static bool chg_limit_paused;
+static void chg_limit_work_fn(struct work_struct *work);
+static DECLARE_WORK(chg_limit_work, chg_limit_work_fn);
+
+static void chg_limit_set_charging(struct power_supply *batt, bool on)
+{
+	union power_supply_propval v = { .intval = on ? 1 : 0 };
+
+	power_supply_set_property(batt, POWER_SUPPLY_PROP_CHARGING_ENABLED, &v);
+	power_supply_set_property(batt, POWER_SUPPLY_PROP_BATTERY_CHARGING_ENABLED, &v);
+}
+
+static void chg_limit_work_fn(struct work_struct *work)
+{
+	struct power_supply *batt = power_supply_get_by_name("battery");
+	union power_supply_propval cap = {0,};
+	int limit = READ_ONCE(chg_limit);
+
+	if (!batt)
+		return;
+	if (power_supply_get_property(batt, POWER_SUPPLY_PROP_CAPACITY, &cap))
+		goto out;
+
+	if (!chg_limit_paused && limit > 0 && cap.intval >= limit) {
+		chg_limit_paused = true;
+		chg_limit_set_charging(batt, false);
+		pr_info("oplus_charger: charge limit %d%% reached, paused\n", limit);
+	} else if (chg_limit_paused &&
+		   (limit == 0 || cap.intval <= limit - CHG_LIMIT_RESUME_GAP)) {
+		chg_limit_paused = false;
+		chg_limit_set_charging(batt, true);
+		pr_info("oplus_charger: charging resumed at %d%%\n", cap.intval);
+	}
+out:
+	power_supply_put(batt);
+}
+
 static ssize_t charging_protect_level_show(struct device *dev, struct device_attribute *attr, char *buf) {
-	return scnprintf(buf, PAGE_SIZE, "100\n");
+	return scnprintf(buf, PAGE_SIZE, "%d\n", chg_limit ? chg_limit : 100);
 }
 static ssize_t charging_protect_level_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count) {
+	int val;
+
+	if (kstrtoint(buf, 10, &val)) return -EINVAL;
+	/* 50..99 enables the limit, anything else (0, 100) turns it off */
+	WRITE_ONCE(chg_limit, (val >= 50 && val <= 99) ? val : 0);
+	schedule_work(&chg_limit_work);
 	return count;
 }
 static DEVICE_ATTR(charging_protect_level, 0664, charging_protect_level_show, charging_protect_level_store);
@@ -725,6 +776,9 @@ static void try_add_usb_attr(void) {
 static int psy_notifier_call(struct notifier_block *nb, unsigned long event, void *data) {
 	struct power_supply *psy = data;
 	if (psy && !strcmp(psy->desc->name, "usb")) try_add_usb_attr();
+	if (psy && !strcmp(psy->desc->name, "battery") &&
+	    (READ_ONCE(chg_limit) || chg_limit_paused))
+		schedule_work(&chg_limit_work);
 	return NOTIFY_OK;
 }
 
@@ -845,6 +899,7 @@ static int __init oplus_stub_nodes_init(void) {
 
 static void __exit oplus_stub_nodes_exit(void) {
 	power_supply_unreg_notifier(&psy_nb);
+	cancel_work_sync(&chg_limit_work);
 
 	if (usb_attr_added) {
 		struct power_supply *usb_psy = power_supply_get_by_name("usb");
