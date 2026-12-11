@@ -381,9 +381,9 @@ static ssize_t battery_rm_show(struct device *dev, struct device_attribute *attr
 }
 static DEVICE_ATTR_RO(battery_rm);
 
+static int get_soh_capped(void);
 static ssize_t soh_show(struct device *dev, struct device_attribute *attr, char *buf) {
-	int soh = get_soh();
-	return scnprintf(buf, PAGE_SIZE, "%d\n", soh >= 0 ? soh : 0);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", get_soh_capped());
 }
 static DEVICE_ATTR_RO(soh);
 
@@ -585,6 +585,41 @@ static ssize_t smooth_soc_show(struct device *dev, struct device_attribute *attr
 }
 static DEVICE_ATTR_RO(smooth_soc);
 
+/*
+ * ColorOS battery health reads these. Health = learned capacity (fg-gen4
+ * charge_full) / design capacity, capped at 100. Cycle count from the
+ * fuel gauge. Writes from the charger HAL are accepted and ignored.
+ */
+static int get_cycle_count(void) {
+	struct power_supply *psy = power_supply_get_by_name("battery");
+	union power_supply_propval val = { 0 };
+	int cc = 0;
+
+	if (!psy) return 0;
+	if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_CYCLE_COUNT, &val))
+		cc = val.intval;
+	power_supply_put(psy);
+	return cc > 0 ? cc : 0;
+}
+static int get_soh_capped(void) {
+	int soh = get_soh();
+	if (soh < 0) return 100;
+	return clamp(soh, 1, 100);
+}
+static ssize_t battery_soh_show(struct device *dev, struct device_attribute *attr, char *buf) {
+	return scnprintf(buf, PAGE_SIZE, "%d\n", get_soh_capped());
+}
+static ssize_t battery_cc_show(struct device *dev, struct device_attribute *attr, char *buf) {
+	return scnprintf(buf, PAGE_SIZE, "%d\n", get_cycle_count());
+}
+static ssize_t ignore_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count) {
+	return count;
+}
+static DEVICE_ATTR(battery_soh, 0664, battery_soh_show, ignore_store);
+static DEVICE_ATTR(battery_ui_soh, 0664, battery_soh_show, ignore_store);
+static DEVICE_ATTR(battery_cc, 0664, battery_cc_show, ignore_store);
+static DEVICE_ATTR(battery_ui_cc, 0664, battery_cc_show, ignore_store);
+
 static ssize_t smartchg_soh_support_show(struct device *dev, struct device_attribute *attr, char *buf) {
 	struct power_supply *psy;
 	union power_supply_propval val = { 0 };
@@ -628,6 +663,10 @@ static struct attribute *oplus_chg_battery_attrs[] = {
 	&dev_attr_ui_soc.attr,
 	&dev_attr_smooth_soc.attr,
 	&dev_attr_smartchg_soh_support.attr,
+	&dev_attr_battery_soh.attr,
+	&dev_attr_battery_ui_soh.attr,
+	&dev_attr_battery_cc.attr,
+	&dev_attr_battery_ui_cc.attr,
 	NULL,
 };
 static const struct attribute_group oplus_chg_battery_group = {
@@ -690,13 +729,32 @@ static ssize_t adapter_power_show(struct device *dev, struct device_attribute *a
 }
 static DEVICE_ATTR_RO(adapter_power);
 
+/*
+ * ColorOS "charge limit" (Battery > charging protection) reaches the kernel
+ * through the oplus charger HAL as a list of numbers written here. Take the
+ * first value in 50..99 as the limit; a write with none turns it off.
+ * The raw write is logged so the format can be confirmed on device.
+ */
+static char chg_up_limit_raw[64] = "0";
 static ssize_t chg_up_limit_show(struct device *dev, struct device_attribute *attr, char *buf) {
-	return scnprintf(buf, PAGE_SIZE, "%d\n", chg_up_limit_value);
+	return scnprintf(buf, PAGE_SIZE, "%s\n", chg_up_limit_raw);
 }
 static ssize_t chg_up_limit_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count) {
-	int val;
-	if (kstrtoint(buf, 10, &val)) return -EINVAL;
-	chg_up_limit_value = val;
+	char tmp[64];
+	char *p = tmp, *tok;
+	int val, limit = 0;
+
+	strlcpy(tmp, buf, sizeof(tmp));
+	strim(tmp);
+	strlcpy(chg_up_limit_raw, tmp, sizeof(chg_up_limit_raw));
+	pr_info("oplus_charger: chg_up_limit write \"%s\"\n", tmp);
+	while ((tok = strsep(&p, " ,;:[]")) != NULL) {
+		if (!*tok || kstrtoint(tok, 10, &val)) continue;
+		if (val >= 50 && val <= 99) { limit = val; break; }
+	}
+	chg_up_limit_value = limit;
+	WRITE_ONCE(chg_limit, limit);
+	schedule_work(&chg_limit_work);
 	return count;
 }
 static DEVICE_ATTR(chg_up_limit, 0664, chg_up_limit_show, chg_up_limit_store);
