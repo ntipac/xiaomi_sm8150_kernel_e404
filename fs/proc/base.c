@@ -3757,10 +3757,61 @@ static const struct inode_operations proc_tid_comm_inode_operations = {
 /*
  * Tasks
  */
+#ifdef CONFIG_OPLUS_STUB_NODES
+extern int oplus_ux_set_state(struct task_struct *p, int state);
+extern int oplus_ux_get_state(struct task_struct *p);
+
+static ssize_t proc_ux_state_read(struct file *file, char __user *buf,
+				  size_t count, loff_t *ppos)
+{
+	struct task_struct *task = get_proc_task(file_inode(file));
+	char tmp[16];
+	int len;
+
+	if (!task)
+		return -ESRCH;
+	len = scnprintf(tmp, sizeof(tmp), "%d\n", oplus_ux_get_state(task));
+	put_task_struct(task);
+	return simple_read_from_buffer(buf, count, ppos, tmp, len);
+}
+
+static ssize_t proc_ux_state_write(struct file *file, const char __user *buf,
+				   size_t count, loff_t *ppos)
+{
+	struct task_struct *task;
+	int state, err;
+
+	err = kstrtoint_from_user(buf, count, 0, &state);
+	if (err)
+		return err;
+	task = get_proc_task(file_inode(file));
+	if (!task)
+		return -ESRCH;
+	/* system services may mark any thread, apps only their own */
+	if (from_kuid(&init_user_ns, current_euid()) >= 10000 &&
+	    !uid_eq(current_euid(), task_uid(task))) {
+		put_task_struct(task);
+		return -EPERM;
+	}
+	oplus_ux_set_state(task, state);
+	put_task_struct(task);
+	return count;
+}
+
+static const struct file_operations proc_ux_state_operations = {
+	.read	= proc_ux_state_read,
+	.write	= proc_ux_state_write,
+	.llseek	= generic_file_llseek,
+};
+#endif
+
 static const struct pid_entry tid_base_stuff[] = {
 	DIR("fd",        S_IRUSR|S_IXUSR, proc_fd_inode_operations, proc_fd_operations),
 	DIR("fdinfo",    S_IRUSR|S_IXUSR, proc_fdinfo_inode_operations, proc_fdinfo_operations),
 	DIR("ns",	 S_IRUSR|S_IXUGO, proc_ns_dir_inode_operations, proc_ns_dir_operations),
+#ifdef CONFIG_OPLUS_STUB_NODES
+	REG("ux_state",  S_IRUGO|S_IWUGO, proc_ux_state_operations),
+#endif
 #ifdef CONFIG_NET
 	DIR("net",        S_IRUGO|S_IXUGO, proc_net_inode_operations, proc_net_operations),
 #endif

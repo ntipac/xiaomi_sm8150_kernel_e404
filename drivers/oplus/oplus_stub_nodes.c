@@ -649,6 +649,44 @@ static ssize_t smartchg_soh_support_show(struct device *dev, struct device_attri
 }
 static DEVICE_ATTR_RO(smartchg_soh_support);
 
+static int bms_int(enum power_supply_property prop, int *out) {
+	struct power_supply *psy = power_supply_get_by_name("bms");
+	union power_supply_propval val = { 0 };
+	int rc = -ENODEV;
+
+	if (!psy) return rc;
+	rc = power_supply_get_property(psy, prop, &val);
+	power_supply_put(psy);
+	if (!rc) *out = val.intval;
+	return rc;
+}
+/* mA, from the fuel gauge (always microamps there) */
+static ssize_t normal_current_now_show(struct device *dev, struct device_attribute *attr, char *buf) {
+	int ua = 0;
+	bms_int(POWER_SUPPLY_PROP_CURRENT_NOW, &ua);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", ua / 1000);
+}
+static DEVICE_ATTR_RO(normal_current_now);
+/* mV */
+static ssize_t gauge_vbat_show(struct device *dev, struct device_attribute *attr, char *buf) {
+	int uv = 0;
+	bms_int(POWER_SUPPLY_PROP_VOLTAGE_NOW, &uv);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", uv / 1000);
+}
+static DEVICE_ATTR_RO(gauge_vbat);
+static ssize_t authenticate_show(struct device *dev, struct device_attribute *attr, char *buf) {
+	return scnprintf(buf, PAGE_SIZE, "1\n");
+}
+static DEVICE_ATTR_RO(authenticate);
+static ssize_t charge_technology_show(struct device *dev, struct device_attribute *attr, char *buf) {
+	return scnprintf(buf, PAGE_SIZE, "0\n");
+}
+static DEVICE_ATTR_RO(charge_technology);
+/* the same values under the names OplusBatteryService looks for on the battery psy */
+static DEVICE_ATTR(batt_fcc, 0444, battery_fcc_show, NULL);
+static DEVICE_ATTR(batt_rm, 0444, battery_rm_show, NULL);
+static DEVICE_ATTR(batt_cc, 0444, battery_cc_show, NULL);
+
 static struct attribute *oplus_chg_battery_attrs[] = {
 	&dev_attr_fast_charge.attr,
 	&dev_attr_fast_chg_type.attr,
@@ -675,6 +713,10 @@ static struct attribute *oplus_chg_battery_attrs[] = {
 	&dev_attr_battery_ui_soh.attr,
 	&dev_attr_battery_cc.attr,
 	&dev_attr_battery_ui_cc.attr,
+	&dev_attr_normal_current_now.attr,
+	&dev_attr_gauge_vbat.attr,
+	&dev_attr_authenticate.attr,
+	&dev_attr_charge_technology.attr,
 	NULL,
 };
 static const struct attribute_group oplus_chg_battery_group = {
@@ -846,9 +888,32 @@ static void try_add_usb_attr(void) {
 	power_supply_put(usb_psy);
 }
 
+static bool batt_attr_added;
+static void try_add_batt_attr(void) {
+	struct power_supply *psy;
+
+	if (batt_attr_added) return;
+	psy = power_supply_get_by_name("battery");
+	if (!psy) return;
+	{
+		struct kernfs_node *kn = sysfs_get_dirent(psy->dev.kobj.sd, "batt_fcc");
+
+		if (kn) {
+			sysfs_put(kn);
+		} else {
+			device_create_file(&psy->dev, &dev_attr_batt_fcc);
+			device_create_file(&psy->dev, &dev_attr_batt_rm);
+			device_create_file(&psy->dev, &dev_attr_batt_cc);
+		}
+	}
+	batt_attr_added = true;
+	power_supply_put(psy);
+}
+
 static int psy_notifier_call(struct notifier_block *nb, unsigned long event, void *data) {
 	struct power_supply *psy = data;
 	if (psy && !strcmp(psy->desc->name, "usb")) try_add_usb_attr();
+	if (psy && !strcmp(psy->desc->name, "battery")) try_add_batt_attr();
 	if (psy && !strcmp(psy->desc->name, "battery") &&
 	    (READ_ONCE(chg_limit) || chg_limit_paused))
 		schedule_work(&chg_limit_work);
@@ -966,6 +1031,7 @@ static int __init oplus_stub_nodes_init(void) {
 	if (rc) pr_warn("oplus_charger: psy notifier failed: %d\n", rc);
 
 	try_add_usb_attr();
+	try_add_batt_attr();
 
     return 0;
 }

@@ -14,6 +14,7 @@
 #include <linux/ctype.h>
 #include <linux/device.h>
 #include <linux/power_supply.h>
+#include <linux/moduleparam.h>
 #include <linux/slab.h>
 #include <linux/stat.h>
 
@@ -110,6 +111,9 @@ static const char * const power_supply_typec_src_rp_text[] = {
 	"Rp-Default", "Rp-1.5A", "Rp-3A"
 };
 
+static bool battery_current_ma = true;
+module_param(battery_current_ma, bool, 0644);
+
 static ssize_t power_supply_show_property(struct device *dev,
 					  struct device_attribute *attr,
 					  char *buf) {
@@ -134,6 +138,14 @@ static ssize_t power_supply_show_property(struct device *dev,
 					attr->attr.name, ret);
 			return ret;
 		}
+		/*
+		 * ColorOS reads battery current in mA, as OnePlus kernels
+		 * report it. Convert only what userspace sees; in-kernel
+		 * charger code keeps microamps. Off: battery_current_ma=0.
+		 */
+		if (battery_current_ma && off == POWER_SUPPLY_PROP_CURRENT_NOW &&
+		    psy->desc->type == POWER_SUPPLY_TYPE_BATTERY)
+			value.intval /= 1000;
 	}
 
 	if (off == POWER_SUPPLY_PROP_STATUS)

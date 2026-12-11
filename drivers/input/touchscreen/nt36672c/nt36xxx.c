@@ -181,7 +181,7 @@ static ssize_t double_tap_store(struct kobject *kobj,
     return -EINVAL;
 
     ts->db_wakeup = !!val;
-    pr_info("dt2w: double_tap=%d from %s(%d) awake=%d\n", ts->db_wakeup, current->comm, current->pid, bTouchIsAwake);
+    printk(KERN_INFO "dt2w: double_tap=%d from %s(%d) awake=%d\n", ts->db_wakeup, current->comm, current->pid, bTouchIsAwake);
     return count;
 }
 
@@ -1063,7 +1063,7 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 		return;
 	}
 
-	pr_info("dt2w: gesture_id=%d\n", gesture_id);
+	printk(KERN_INFO "dt2w: gesture_id=%d\n", gesture_id);
 
 	switch (gesture_id) {
 		case GESTURE_DOUBLE_CLICK:
@@ -1797,7 +1797,7 @@ static int nvt_set_cur_value_actual(int nvt_mode, int nvt_value, bool nocheck)
 
 	if (nvt_mode == Touch_Doubletap_Mode && ts && nvt_value >= 0) {
 		ts-> db_wakeup = nvt_value;
-		pr_info("dt2w: touchfeature doubletap=%d from %s\n", nvt_value, current->comm);
+		printk(KERN_INFO "dt2w: touchfeature doubletap=%d from %s\n", nvt_value, current->comm);
 		schedule_work(&ts->switch_mode_work);
 	}
 
@@ -3298,7 +3298,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	uint32_t i = 0;
 #endif
 	int ret = 0;
-	pr_info("dt2w: suspend awake=%d db_wakeup=%d\n", bTouchIsAwake, ts->db_wakeup);
+	printk(KERN_INFO "dt2w: suspend awake=%d db_wakeup=%d\n", bTouchIsAwake, ts->db_wakeup);
 	if (!bTouchIsAwake) {
 		NVT_LOG("Touch is already suspend\n");
 		return 0;
@@ -3417,7 +3417,7 @@ static int32_t nvt_ts_resume(struct device *dev)
 			NVT_ERR("Failed to init pinctrl\n");
 		}
 	}
-	pr_info("dt2w: resume awake=%d db_wakeup=%d\n", bTouchIsAwake, ts->db_wakeup);
+	printk(KERN_INFO "dt2w: resume awake=%d db_wakeup=%d\n", bTouchIsAwake, ts->db_wakeup);
 	if (bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
 #if NVT_TOUCH_WDT_RECOVERY
