@@ -3303,6 +3303,14 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	pm_stay_awake(dev);
 	ts->ic_state = NVT_IC_SUSPEND_IN;
 
+	/*
+	 * Tell the panel whether to keep touch powered before it powers off.
+	 * The flag was only refreshed on resume, and with AOD the touch IC is
+	 * never resumed between doze cycles, so a stale flag cut touch power
+	 * once AOD ended and double tap stopped working.
+	 */
+	dsi_panel_doubleclick_enable(!!ts->db_wakeup);
+
 #if NVT_TOUCH_ESD_PROTECT
 	NVT_LOG("cancel delayed work sync\n");
 	cancel_delayed_work_sync(&nvt_esd_check_work);
