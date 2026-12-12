@@ -51,6 +51,17 @@ unsigned int rmnet_wq_frequency __read_mostly = 1000;
 module_param(rmnet_wq_frequency, uint, 0644);
 MODULE_PARM_DESC(rmnet_wq_frequency, "Frequency of PS check in ms");
 
+/*
+ * The powersave check re-arms a 1 s BOOTTIME alarm while any packet moved in
+ * the last second. alarmtimer refuses to suspend when an alarm is < 2 s away,
+ * so background traffic kept the phone awake ~90% of screen-off time on vayu
+ * (thousands of "Callback failed on alarmtimer ... -16" aborts). A plain
+ * delayed work does the same check while awake and never blocks suspend.
+ */
+static bool rmnet_ps_alarm __read_mostly;
+module_param(rmnet_ps_alarm, bool, 0644);
+MODULE_PARM_DESC(rmnet_ps_alarm, "Use a wakeup alarm for the PS check (blocks suspend)");
+
 #define PS_WORK_ACTIVE_BIT 0
 #define PS_INTERVAL (((!rmnet_wq_frequency) ?                             \
 					1 : rmnet_wq_frequency/10) * (HZ/100))
@@ -1176,7 +1187,7 @@ static void qmi_rmnet_check_stats(struct work_struct *work)
 	u64 rxd, txd;
 	u64 rx, tx;
 	bool dl_msg_active;
-	bool use_alarm_timer = true;
+	bool use_alarm_timer = rmnet_ps_alarm;
 
 	real_work = container_of(to_delayed_work(work),
 				 struct rmnet_powersave_work, work);
