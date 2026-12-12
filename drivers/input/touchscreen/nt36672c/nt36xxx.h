@@ -219,6 +219,8 @@ struct nvt_ts_data {
 	int result_type;
 	int ic_state;
 	int gesture_command_delayed;
+	bool deep_sleep;	/* suspend put the IC in deep sleep (pins in suspend state) */
+	bool irq_wake_on;	/* enable_irq_wake() is in effect */
 	bool dev_pm_suspend;
 	struct completion dev_pm_suspend_completion;
 	bool palm_sensor_switch;

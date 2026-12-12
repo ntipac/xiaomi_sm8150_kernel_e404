@@ -163,6 +163,8 @@ const struct mtk_chip_config spi_ctrdata = {
 };
 #endif  /*endif CONFIG_SPI_MT65XX*/
 
+static uint8_t bTouchIsAwake = 0;
+
 #ifdef CONFIG_TOUCHSCREEN_COMMON
 static ssize_t double_tap_show(struct kobject *kobj,
                                struct kobj_attribute *attr, char *buf)
@@ -181,7 +183,7 @@ static ssize_t double_tap_store(struct kobject *kobj,
     return -EINVAL;
 
     ts->db_wakeup = !!val;
-    printk(KERN_INFO "dt2w: double_tap=%d from %s(%d) awake=%d\n", ts->db_wakeup, current->comm, current->pid, bTouchIsAwake);
+    (printk)(KERN_INFO "dt2w: double_tap=%d from %s(%d) awake=%d\n", ts->db_wakeup, current->comm, current->pid, bTouchIsAwake);
     return count;
 }
 
@@ -225,7 +227,6 @@ struct attribute *nvt_panel_attr[] = {
 	NULL,
 };
 
-static uint8_t bTouchIsAwake = 0;
 
 static bool lyb_pressure = false;
 
@@ -1063,7 +1064,7 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 		return;
 	}
 
-	printk(KERN_INFO "dt2w: gesture_id=%d\n", gesture_id);
+	(printk)(KERN_INFO "dt2w: gesture_id=%d\n", gesture_id);
 
 	switch (gesture_id) {
 		case GESTURE_DOUBLE_CLICK:
@@ -1797,7 +1798,7 @@ static int nvt_set_cur_value_actual(int nvt_mode, int nvt_value, bool nocheck)
 
 	if (nvt_mode == Touch_Doubletap_Mode && ts && nvt_value >= 0) {
 		ts-> db_wakeup = nvt_value;
-		printk(KERN_INFO "dt2w: touchfeature doubletap=%d from %s\n", nvt_value, current->comm);
+		(printk)(KERN_INFO "dt2w: touchfeature doubletap=%d from %s\n", nvt_value, current->comm);
 		schedule_work(&ts->switch_mode_work);
 	}
 
@@ -3298,7 +3299,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	uint32_t i = 0;
 #endif
 	int ret = 0;
-	printk(KERN_INFO "dt2w: suspend awake=%d db_wakeup=%d\n", bTouchIsAwake, ts->db_wakeup);
+	(printk)(KERN_INFO "dt2w: suspend awake=%d db_wakeup=%d\n", bTouchIsAwake, ts->db_wakeup);
 	if (!bTouchIsAwake) {
 		NVT_LOG("Touch is already suspend\n");
 		return 0;
@@ -3336,13 +3337,21 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	}
 #endif
 	mdelay(10);
+	/*
+	 * Remember how the IC was put to sleep. Resume used to look at the
+	 * current db_wakeup instead, so when ColorOS turned double tap off
+	 * (pocket/proximity) before suspend and back on before resume, the
+	 * pins were left in the suspend state and touch was dead until the
+	 * next screen-off/on.
+	 */
+	ts->deep_sleep = !ts->db_wakeup;
 	if (ts->db_wakeup) {
 		/* ---write command to enter "wakeup gesture mode"--- */
 		buf[0] = EVENT_MAP_HOST_CMD;
 		buf[1] = 0x13;
 		CTP_SPI_WRITE(ts->client, buf, 2);
 
-		enable_irq_wake(ts->client->irq);
+		/* irq wake is armed in nvt_pm_suspend (balanced there) */
 
 		NVT_LOG("Enabled touch wakeup gesture\n");
 
@@ -3405,7 +3414,8 @@ static int32_t nvt_ts_resume(struct device *dev)
 	int ret;
 	if (ts->dev_pm_suspend)
 		pm_stay_awake(dev);
-	if (!ts->db_wakeup) {
+	if (ts->deep_sleep) {
+		ts->deep_sleep = false;
 		if (ts->ts_pinctrl) {
 			ret = pinctrl_select_state(ts->ts_pinctrl, ts->pinctrl_state_active);
 
@@ -3417,7 +3427,7 @@ static int32_t nvt_ts_resume(struct device *dev)
 			NVT_ERR("Failed to init pinctrl\n");
 		}
 	}
-	printk(KERN_INFO "dt2w: resume awake=%d db_wakeup=%d\n", bTouchIsAwake, ts->db_wakeup);
+	(printk)(KERN_INFO "dt2w: resume awake=%d db_wakeup=%d\n", bTouchIsAwake, ts->db_wakeup);
 	if (bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
 #if NVT_TOUCH_WDT_RECOVERY
@@ -3556,9 +3566,10 @@ static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long e
 
 static int nvt_pm_suspend(struct device *dev)
 {
-	if (device_may_wakeup(dev) && ts->db_wakeup) {
+	if (device_may_wakeup(dev) && ts->db_wakeup && !ts->deep_sleep && !ts->irq_wake_on) {
 		NVT_LOG("enable touch irq wake\n");
-		enable_irq_wake(ts->client->irq);
+		if (!enable_irq_wake(ts->client->irq))
+			ts->irq_wake_on = true;
 	}
 	ts->dev_pm_suspend = true;
 	reinit_completion(&ts->dev_pm_suspend_completion);
@@ -3568,9 +3579,10 @@ static int nvt_pm_suspend(struct device *dev)
 
 static int nvt_pm_resume(struct device *dev)
 {
-	if (device_may_wakeup(dev) && ts->db_wakeup) {
+	if (ts->irq_wake_on) {
 		NVT_LOG("disable touch irq wake\n");
 		disable_irq_wake(ts->client->irq);
+		ts->irq_wake_on = false;
 	}
 	ts->dev_pm_suspend = false;
 	complete(&ts->dev_pm_suspend_completion);

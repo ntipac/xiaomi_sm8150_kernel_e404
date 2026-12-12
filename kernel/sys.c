@@ -606,9 +606,11 @@ SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)
 	struct cred *new;
 	int retval;
 	kuid_t kruid, keuid, ksuid;
-#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
-	(void)ksu_handle_setresuid(ruid, euid, suid);
-#endif
+	/*
+	 * KernelSU-Next handles setresuid in its task_fix_setuid LSM hook with
+	 * the real old/new uid. The old SUSFS call here passed (ruid, euid) as
+	 * (old, new) and ran the zygote umount/manager-fd path a second time.
+	 */
 
 	kruid = make_kuid(ns, ruid);
 	keuid = make_kuid(ns, euid);
