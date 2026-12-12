@@ -273,10 +273,8 @@ static ssize_t devinfo_ufs_read(struct file *file, char __user *buf, size_t coun
     char tmp[64];
     int len;
 
-    if (!strcmp(ufs_storage_model, "unknown"))
-        len = sprintf(tmp, "unknown\n");
-    else
-        len = sprintf(tmp, "%s\n", ufs_storage_model);
+    /* OPlus format "key:\tvalue"; the OTA app splits each line on ':' and reads [1] */
+    len = snprintf(tmp, sizeof(tmp), "manufacture:\t%s\n", ufs_storage_model);
     return simple_read_from_buffer(buf, count, ppos, tmp, len);
 }
 static const struct file_operations devinfo_ufs_fops = { .read = devinfo_ufs_read };
